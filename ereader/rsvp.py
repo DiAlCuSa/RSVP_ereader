@@ -33,7 +33,6 @@ BG      = lcd.BLACK
 FG      = lcd.WHITE
 ACCENT  = lcd.CYAN
 DIM     = lcd.DARKGREY
-RED_ORP = lcd.ORANGE
 
 # 150-500 wpm in 5 wpm steps (user request, 2026-10-15). Reading speed is
 # persisted as the wpm value itself, not an index into this list, so the
@@ -161,7 +160,7 @@ THEMES = [
     ("Green",  0x364E),
 ]
 DEVICE_NAMES = [
-"Baba-Yaga", "La Paca", "Fata Morgana"]
+"Baba-Yaga", "La Paca", "Fata Morgana", "Don Roberto"]
 # Fonts here are style variations on the single built-in 8x8 font (see
 # rsvp_lcd.py) — there's no real alternate-typeface bitmap data available
 # on this device, so "font" means normal / bold / wide / outline strokes,
@@ -671,9 +670,13 @@ def _draw_word(word, ctx=None):
     # +1px all round for the outline halo, +scale on the right for bold
     _word_rects.append((x - 1, y - 1, total_w + scale + 2, h + 2))
     for i, ch in enumerate(word):
-        color = RED_ORP if i == f else FG
-        _draw_text_big_land(x + i * cw, y, ch, color, bg=None, scale=scale,
-                             style=style, outline_color=ACCENT)
+        # The focus letter uses the theme color (Settings -> Theme). Under
+        # Outline the halo is ACCENT too, so the focus letter gets a FG halo
+        # instead or it would blend into its own outline.
+        focus = i == f
+        _draw_text_big_land(x + i * cw, y, ch, ACCENT if focus else FG,
+                             bg=None, scale=scale, style=style,
+                             outline_color=FG if focus else ACCENT)
     if ctx is not None:
         cy = y + (h - 8) // 2
         right_x = x + total_w + scale + CONTEXT_GAP

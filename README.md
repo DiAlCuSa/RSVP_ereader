@@ -184,8 +184,8 @@ Open **Settings** from the end of the book menu.
 
 | Setting | Options (first = default) | What it does |
 |---|---|---|
-| **Theme** | Blue, Purple, Pink, Green | Accent color for the focus letter, progress bar, highlights and speed overlay |
-| **Name** | Baba-Yaga, La Paca, Fata Morgana | Name shown on the boot screen |
+| **Theme** | Blue, Purple, Pink, Green | Accent color for the highlighted focus letter of each word, the progress bar, highlights and the speed overlay |
+| **Name** | Baba-Yaga, La Paca, Fata Morgana, Don Roberto | Name shown on the boot screen |
 | **Font** | Normal, Bold, Wide, Outline | Style of the flashed word: thicker strokes, wider letters, or a colored outline around each letter |
 | **Timing** | Scaled, Fixed | How extra time for long words and punctuation is calculated. *Scaled*: proportional to your speed. *Fixed*: a fixed amount per bonus (longer pauses at slow speeds, relatively longer at high speeds). Both are identical at 300 wpm |
 | **Pause** | Sentence end, Instant | What a center tap does while reading: finish the sentence first, or stop right away |
