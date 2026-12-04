@@ -52,6 +52,8 @@ yaga/
 
 ### 1. Flash the firmware
 
+> **Updating from an earlier version?** Flash the firmware again: the current build fixes an SD-card bug that EPUB support depends on. With an older firmware, the reader refuses to convert EPUBs and asks you to update.
+
 You'll need [Thonny](https://thonny.org/) (a free Python IDE with built-in MicroPython/BOOTSEL support) installed on your computer — it's used both to flash the firmware and to copy the app files onto the device.
 
 This repo ships a firmware build (`builds/Waveshare-RP2350-Touch-LCD-3.49-forereader.uf2`) based on Waveshare's official MicroPython firmware for this board, with a couple of SD-driver bugfixes applied — see [Building the firmware](#building-the-firmware) below.
@@ -251,6 +253,7 @@ Chapters from an EPUB's table of contents (or a PDF's bookmarks) are written as 
 |---|---|
 | **No SD card!** on startup | Insert a FAT32 microSD card and restart |
 | The book menu only shows Settings | Put `.epub` or `.txt` files in the `books/` folder at the root of the SD card |
+| **Update the firmware** when opening an EPUB | Flash the `.uf2` from `builds/` again (see [Flash the firmware](#1-flash-the-firmware)). Older firmware has an SD bug that EPUB conversion would hit |
 | **Can't open this book** when opening an EPUB | The message says why: DRM-protected, damaged file, or not enough memory (possible with very large, illustrated books). Convert it on a computer with `tools/book2txt.py` and copy the `.txt` instead |
 | The board turns off when you release the power button | `boot.py` is missing from the device. Copy it again (it keeps the power on) |
 | Touch doesn't respond after running from Thonny | Thonny's Run / soft reset doesn't fully reset the touch controller. Unplug the board and turn it on again |
@@ -259,10 +262,13 @@ Chapters from an EPUB's table of contents (or a PDF's bookmarks) are written as 
 
 ## Building the firmware
 
-The firmware is Waveshare's official MicroPython build for this board, targeting the RP2350B (48-GPIO) chip variant, with two fixes applied to `waveshare_sd.c` (mirrored under `MicroPython/waveshare_sd/` in this repo):
+The firmware is Waveshare's official MicroPython build for this board, targeting the RP2350B (48-GPIO) chip variant, with three fixes applied to `waveshare_sd.c` (mirrored under `MicroPython/waveshare_sd/` in this repo):
 
 1. A stack buffer overflow in `waveshare_sd_read()` — an unused null-terminator write landing one byte past the end of the read buffer on every full (non-EOF) read.
 2. An argument-parsing bug where the read offset was silently ignored whenever a byte count was also passed, causing every chunked read after the first to re-read from the start of the file instead of the requested position.
+3. `file_read()`, `file_seek()` and `file_write()` cast the file object pointer straight to the FAT file struct, skipping the MicroPython object header, so every field was read 4 bytes off: `file_write()` wrote to the wrong sectors (and left the driver unable to find directories until a reset). These builds also export `waveshare_sd.FILE_HANDLES_OK`; the app only uses file handles (to write converted EPUBs) when it's present.
+
+Separately, the FAT driver's `rename()` leaves an invalid long-filename entry (macOS's `fsck_msdos` flags it), so the app never renames files.
 
 To rebuild from source, apply the same fixes on top of Waveshare's official MicroPython + module sources for this board, using a proper RP2350B board definition (the stock build target is the wrong 30-GPIO RP2350A variant), then build with the `waveshare_modules` `USER_C_MODULES` CMake config for `BOARD=WAVESHARE_RP2350_TOUCH_LCD_3_49`.
 

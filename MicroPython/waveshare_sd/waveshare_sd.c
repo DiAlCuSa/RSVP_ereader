@@ -188,7 +188,11 @@ STATIC mp_obj_t waveshare_sd_file_read(size_t n_args, const mp_obj_t *args)
     {
         count = mp_obj_get_int(args[2]);
     }
-    fat32_file_t *file = (fat32_file_t *)MP_OBJ_TO_PTR(args[0]);
+    // args[0] is an mp_fat32_file_obj_t (mp_obj_base_t header + fat32_file_t),
+    // not a bare fat32_file_t: casting the object pointer itself read/wrote
+    // every field 4 bytes off (garbage cluster numbers -> writes to the wrong
+    // sectors). waveshare_sd_close() already did this correctly.
+    fat32_file_t *file = &((mp_fat32_file_obj_t *)MP_OBJ_TO_PTR(args[0]))->file;
     if (index > 0)
     {
         if (fat32_seek(file, index) != FAT32_OK)
@@ -218,7 +222,11 @@ STATIC mp_obj_t waveshare_sd_file_seek(size_t n_args, const mp_obj_t *args)
         mp_raise_ValueError(MP_ERROR_TEXT("seek requires 2 arguments: mp_file_obj,position"));
     }
     // Arguments: mp_file_obj, position
-    fat32_file_t *file = (fat32_file_t *)MP_OBJ_TO_PTR(args[0]);
+    // args[0] is an mp_fat32_file_obj_t (mp_obj_base_t header + fat32_file_t),
+    // not a bare fat32_file_t: casting the object pointer itself read/wrote
+    // every field 4 bytes off (garbage cluster numbers -> writes to the wrong
+    // sectors). waveshare_sd_close() already did this correctly.
+    fat32_file_t *file = &((mp_fat32_file_obj_t *)MP_OBJ_TO_PTR(args[0]))->file;
     uint32_t position = mp_obj_get_int(args[1]);
     if (fat32_seek(file, position) != FAT32_OK)
     {
@@ -237,7 +245,11 @@ STATIC mp_obj_t waveshare_sd_file_write(size_t n_args, const mp_obj_t *args)
     {
         mp_raise_ValueError(MP_ERROR_TEXT("write requires 2 arguments: mp_file_obj, data"));
     }
-    fat32_file_t *file = (fat32_file_t *)MP_OBJ_TO_PTR(args[0]);
+    // args[0] is an mp_fat32_file_obj_t (mp_obj_base_t header + fat32_file_t),
+    // not a bare fat32_file_t: casting the object pointer itself read/wrote
+    // every field 4 bytes off (garbage cluster numbers -> writes to the wrong
+    // sectors). waveshare_sd_close() already did this correctly.
+    fat32_file_t *file = &((mp_fat32_file_obj_t *)MP_OBJ_TO_PTR(args[0]))->file;
     mp_buffer_info_t bufinfo;
     mp_get_buffer_raise(args[1], &bufinfo, MP_BUFFER_READ);
     size_t bytes_written;
@@ -571,6 +583,9 @@ STATIC const mp_rom_map_elem_t waveshare_sd_module_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_fat32_file), MP_ROM_PTR(&mp_fat32_file_type)},
 
     // constants
+    // Present only in builds with the file-handle fix above; apps check it
+    // before using open()/file_write() (older builds corrupt the card).
+    {MP_ROM_QSTR(MP_QSTR_FILE_HANDLES_OK), MP_ROM_INT(1)},
     {MP_ROM_QSTR(MP_QSTR_FAT32_OK), MP_ROM_INT(FAT32_OK)},
 };
 STATIC MP_DEFINE_CONST_DICT(waveshare_sd_module_globals, waveshare_sd_module_globals_table);

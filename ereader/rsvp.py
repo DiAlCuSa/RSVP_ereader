@@ -79,7 +79,12 @@ def _list_books():
         # An .epub is listed until it has been converted to a .txt of the
         # same name (see _prepare_epub); after that only the .txt shows.
         for f in files:
-            if f.lower().endswith(".epub") and _epub_txt(f) not in names:
+            if not f.lower().endswith(".epub"):
+                continue
+            t = _epub_txt(f)
+            if t in names and sd.exists(_conv_marker(t)):
+                names.remove(t)   # an interrupted conversion: redo it
+            if t not in names:
                 names.append(f)
         return sorted(names)
     except:
@@ -87,6 +92,10 @@ def _list_books():
 
 def _epub_txt(epub_file):
     return epub_file[:-5] + ".txt"
+
+def _conv_marker(txt_file):
+    """Exists while books/<txt_file> is being converted from an EPUB."""
+    return "positions/" + txt_file[:-4] + ".converting"
 
 def _pos_path(book_file):
     return "positions/" + book_file.replace(".txt", ".pos")
@@ -991,12 +1000,22 @@ def _chapter_menu(book, book_file, cursor):
 def _prepare_epub(epub_file):
     """Converts books/<name>.epub to books/<name>.txt the first time it's
     opened (see epub.py), with a progress bar; touching the screen cancels.
-    The text is written to a hidden .part file and only renamed to .txt once
-    complete, so an interrupted conversion (power off, cancel) never leaves
-    a half book behind. Returns the .txt file name, or None."""
-    src  = "books/" + epub_file
-    txt  = _epub_txt(epub_file)
-    part = "books/." + txt + ".part"
+    The text goes straight into the final .txt (the firmware's rename()
+    leaves a broken long-filename entry, see CLAUDE.md), with a marker file
+    in positions/ while it's being written: a .txt whose marker is still
+    there is incomplete (power off, cancel) and _list_books() shows the
+    .epub again instead. Returns the .txt file name, or None."""
+    src    = "books/" + epub_file
+    txt    = _epub_txt(epub_file)
+    part   = "books/" + txt
+    marker = _conv_marker(txt)
+    if not hasattr(sd, "FILE_HANDLES_OK"):
+        # Firmware older than the file-handle fix: its file_write() writes
+        # to the wrong sectors and can damage the card. Never try.
+        _message("Update the firmware", "EPUB files need the newer firmware in builds/")
+        _wait_lift()
+        time.sleep_ms(3500)
+        return None
     _message("Preparing book...", "first time only   touch the screen to cancel")
     bar_y = H // 2 + 28
     land_fill_rect(40, bar_y, W - 80, 6, DIM)
@@ -1019,6 +1038,7 @@ def _prepare_epub(epub_file):
     try:
         import epub
         size = sd.get_file_size(src)
+        sd.write(marker, "converting\n", True)
         if sd.exists(part):
             sd.remove(part)
         written = [0]
@@ -1051,8 +1071,7 @@ def _prepare_epub(epub_file):
                           % (written[0], sd.get_file_size(part)))
         print("_prepare_epub:", epub_file, chapters, "chapters,", paras, "paragraphs,",
               time.ticks_diff(time.ticks_ms(), t0), "ms")
-        if not sd.rename(part, "books/" + txt):
-            raise OSError("rename failed")
+        sd.remove(marker)
     except Exception as e:
         print("_prepare_epub: FAILED:", repr(e))
         name = type(e).__name__
@@ -1069,11 +1088,12 @@ def _prepare_epub(epub_file):
                 sd.close(handle[0])
         except Exception:
             pass
-        try:
-            if sd.exists(part):
-                sd.remove(part)
-        except Exception:
-            pass
+        for path in (part, marker):
+            try:
+                if sd.exists(path):
+                    sd.remove(path)
+            except Exception:
+                pass
         _wait_lift()
         if err:
             _message("Can't open this book", err[:76])

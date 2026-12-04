@@ -8,7 +8,7 @@
 #
 # It does NOT convert or change any book. Step 2 writes, reads back and
 # deletes a small test file (books/.epub_debug.part); step 3 converts the
-# first EPUB in memory only, discarding the text.
+# first EPUB in memory only, discarding the text. Needs the fixed firmware.
 import sys, gc, time
 import waveshare_sd as sd
 
@@ -30,8 +30,14 @@ if not sd.is_initialized():
 print("sd initialized:", sd.is_initialized())
 print("books/:", ls())
 
+print("firmware has the file-handle fix:", hasattr(sd, "FILE_HANDLES_OK"))
+
 print()
 print("=== 2. SD write test (the method the EPUB import uses)")
+if not hasattr(sd, "FILE_HANDLES_OK"):
+    print("  SKIPPED: this firmware's file_write() writes to the wrong sectors.")
+    print("  Flash builds/Waveshare-RP2350-Touch-LCD-3.49-forereader.uf2 first.")
+    raise SystemExit
 T = "books/.epub_debug.part"
 def step(name, fn):
     try:
@@ -69,12 +75,7 @@ def _check():
     return "all 6 pieces correct" if not bad else ("WRONG at", bad)
 step("E. read back", _check)
 step("F. books/ still lists", ls)
-def _rename():
-    r = sd.rename(T, "books/.epub_debug2.part")
-    return r, sd.exists("books/.epub_debug2.part")
-step("G. rename", _rename)
-step("H. books/ after rename", ls)
-for p in (T, "books/.epub_debug2.part"):
+for p in (T,):
     if sd.exists(p):
         step("I. remove " + p, lambda: sd.remove(p))
 step("J. books/ at the end", ls)

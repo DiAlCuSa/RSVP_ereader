@@ -117,6 +117,7 @@ def _rename(old, new):
     return True
 def _file_seek(h, pos):
     h.pos = pos
+SD.FILE_HANDLES_OK = 1   # firmware with the file-handle fix
 SD.open = _Handle
 SD.file_seek = _file_seek
 SD.file_write = _file_write
@@ -287,11 +288,25 @@ heads = [l for l in txt.split("\n") if l.startswith("# ")]
 assert heads == ["# Capitulo uno", "# El regreso"], heads
 assert "?Que paso? --dijo la senora-- & el cafe estaba frio. Manana sera otro dia..." in txt, txt[:300]
 assert "Capitulo uno\n\nCapitulo uno" not in txt          # heading not repeated
-assert not [n for n in os.listdir(_p("books")) if n.endswith(".part")]
+assert not [n for n in os.listdir(_p("positions")) if n.endswith(".converting")]
 assert os.path.exists(_p("positions/novela.pos")), "position not saved"
 books = rsvp._list_books()
 assert "novela.txt" in books and "novela.epub" not in books, books
 print("epub converted:", len(txt), "bytes,", heads)
+
+# An interrupted conversion (marker left behind) lists the .epub again.
+open(_p("positions/novela.converting"), "w").write("converting\n")
+books = rsvp._list_books()
+assert "novela.epub" in books and "novela.txt" not in books, books
+os.remove(_p("positions/novela.converting"))
+# Old firmware without the file-handle fix: refuse, touch nothing.
+del SD.FILE_HANDLES_OK
+before = sorted(os.listdir(_p("books")))
+rsvp._wait_lift = lambda: None   # no scripted touch left to wait on
+assert rsvp._prepare_epub("novela.epub") is None
+assert sorted(os.listdir(_p("books"))) == before
+SD.FILE_HANDLES_OK = 1
+print("interrupted-conversion and old-firmware checks OK")
 
 shutil.rmtree(ROOT)
 print("SIM OK")
