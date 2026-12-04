@@ -181,24 +181,39 @@ class Zip:
 
 if deflate is not None:
     class _Source(io.IOBase):
-        """A compressed zip entry on SD as a readable stream for DeflateIO."""
+        """A compressed zip entry on SD as a readable stream for DeflateIO.
+        DeflateIO pulls its input ONE BYTE per readinto() call, and every
+        sd.read() reopens the file and walks its cluster chain, so reads go
+        through a READ-sized buffer: without it a 400 KB book took ~100,000
+        SD reads (the "stuck on Preparing book" seen on hardware)."""
 
         def __init__(self, read, off, n):
             self.r = read
             self.off = off
             self.n = n
-            self.done = 0
+            self.done = 0      # compressed bytes fetched from SD so far
+            self.b = b""
+            self.pos = 0
 
         def readinto(self, buf):
-            k = min(len(buf), self.n - self.done, READ)
-            if k <= 0:
-                return 0
-            d = self.r(self.off + self.done, k)
-            if not d:
-                return 0
-            k = len(d)
-            buf[:k] = d
-            self.done += k
+            b = self.b
+            pos = self.pos
+            if pos >= len(b):
+                k = min(READ, self.n - self.done)
+                if k <= 0:
+                    return 0
+                b = self.r(self.off + self.done, k)
+                if not b:
+                    return 0
+                self.b = b
+                self.done += len(b)
+                pos = 0
+            k = min(len(buf), len(b) - pos)
+            if k == 1:
+                buf[0] = b[pos]
+            else:
+                buf[:k] = b[pos:pos + k]
+            self.pos = pos + k
             return k
 
 

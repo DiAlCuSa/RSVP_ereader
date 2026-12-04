@@ -1,0 +1,125 @@
+# epub_debug.py - run from Thonny ON THE DEVICE to find why EPUB import fails.
+#
+# 1. Connect the board to Thonny and press Stop (the red button) so the reader
+#    app stops and you get the >>> prompt.
+# 2. Open this file in Thonny (File > Open > "This computer") and press Run
+#    (F5). Thonny runs it on the board; nothing needs to be copied.
+# 3. Copy everything it prints in the Shell and send it back.
+#
+# It does NOT convert or change any book. Step 2 writes, reads back and
+# deletes a small test file (books/.epub_debug.part); step 3 converts the
+# first EPUB in memory only, discarding the text.
+import sys, gc, time
+import waveshare_sd as sd
+
+def mem():
+    gc.collect()
+    return gc.mem_free()
+
+def ls():
+    try:
+        e = sd.read_directory("books")
+        return [x["filename"] for x in e] if e is not None else None
+    except Exception as ex:
+        return "read_directory FAILED: " + repr(ex)
+
+print("=== 1. Setup")
+print("free memory:", mem())
+if not sd.is_initialized():
+    sd.init()
+print("sd initialized:", sd.is_initialized())
+print("books/:", ls())
+
+print()
+print("=== 2. SD write test (the method the EPUB import uses)")
+T = "books/.epub_debug.part"
+def step(name, fn):
+    try:
+        r = fn()
+        print("  ok  ", name, "->", r)
+        return True
+    except Exception as ex:
+        print("  FAIL", name)
+        sys.print_exception(ex)
+        return False
+
+piece = b"0123456789" * 100   # 1000 bytes
+ok = True
+if sd.exists(T):
+    step("remove old test file", lambda: sd.remove(T))
+ok = ok and step("A. create with first piece (sd.write)", lambda: sd.write(T, piece, True))
+ok = ok and step("   size", lambda: sd.get_file_size(T))
+fh = None
+def _open():
+    global fh
+    fh = sd.open(T)
+    return fh
+ok = ok and step("B. open handle (sd.open)", _open)
+ok = ok and step("   seek to end", lambda: sd.file_seek(fh, sd.get_file_size(T)))
+for k in range(5):   # 1000 -> 6000 bytes, crossing several sectors
+    ok = ok and step("C. append piece %d (sd.file_write)" % (k + 1), lambda: sd.file_write(fh, piece))
+ok = ok and step("   close", lambda: sd.close(fh))
+step("D. size (expect 6000)", lambda: sd.get_file_size(T))
+def _check():
+    bad = []
+    for off in range(0, 6000, 1000):
+        d = sd.read(T, off, 1000)
+        if d != piece:
+            bad.append((off, d[:20] if d else d))
+    return "all 6 pieces correct" if not bad else ("WRONG at", bad)
+step("E. read back", _check)
+step("F. books/ still lists", ls)
+def _rename():
+    r = sd.rename(T, "books/.epub_debug2.part")
+    return r, sd.exists("books/.epub_debug2.part")
+step("G. rename", _rename)
+step("H. books/ after rename", ls)
+for p in (T, "books/.epub_debug2.part"):
+    if sd.exists(p):
+        step("I. remove " + p, lambda: sd.remove(p))
+step("J. books/ at the end", ls)
+
+print()
+print("=== 3. Convert the first EPUB in memory (nothing is written)")
+try:
+    import epub
+except Exception as ex:
+    print("  FAIL import epub (is epub.py on the device?)")
+    sys.print_exception(ex)
+    raise SystemExit
+names = [n for n in (ls() or []) if isinstance(n, str) and n.lower().endswith(".epub")]
+if not names:
+    print("  no .epub in books/")
+    raise SystemExit
+src = "books/" + names[0]
+size = sd.get_file_size(src)
+print("  file:", names[0], size, "bytes; free memory:", mem())
+reads = [0, 0]
+def read(off, n):
+    reads[0] += 1
+    reads[1] += n
+    return sd.read(src, off, n)
+out = [0]
+def write(data):
+    out[0] += len(data)
+last = [0]
+t0 = time.ticks_ms()
+def progress(done, total):
+    pct = done * 100 // total
+    if pct >= last[0] + 10:
+        last[0] = pct - pct % 10
+        print("  %3d%%  %6d ms  text %7d bytes  free %6d" %
+              (pct, time.ticks_diff(time.ticks_ms(), t0), out[0], gc.mem_free()))
+    return False
+try:
+    t = time.ticks_ms()
+    z = epub.Zip(read, size)
+    print("  zip index: %d entries, %d ms, %d reads" % (len(z.entries), time.ticks_diff(time.ticks_ms(), t), reads[0]))
+    del z
+    ch, pa = epub.convert(read, size, write, progress)
+    print("  DONE: %d chapters, %d paragraphs, %d bytes of text, %d ms, %d SD reads, free %d" %
+          (ch, pa, out[0], time.ticks_diff(time.ticks_ms(), t0), reads[0], mem()))
+except Exception as ex:
+    print("  FAIL after %d ms, %d bytes of text, free %d" %
+          (time.ticks_diff(time.ticks_ms(), t0), out[0], gc.mem_free()))
+    sys.print_exception(ex)

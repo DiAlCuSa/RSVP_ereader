@@ -1015,18 +1015,40 @@ def _prepare_epub(epub_file):
     gc.collect()
     fh = None
     err = None
+    handle = [None]
     try:
         import epub
         size = sd.get_file_size(src)
         if sd.exists(part):
             sd.remove(part)
-        sd.write(part, b"", True)   # create it empty, then append via a handle
-        fh = sd.open(part)
+        written = [0]
+
+        def write(data):
+            # The first piece creates the file with sd.write(), the same call
+            # that saves positions and settings (proven on hardware). Writing
+            # into an EMPTY file through a handle looked unsafe in fat32.c
+            # (it assumes a first cluster exists), so the handle is only
+            # opened afterwards, positioned at the end, to append the rest.
+            if written[0] == 0:
+                if not sd.write(part, data, True):
+                    raise OSError("sd.write failed")
+            else:
+                if handle[0] is None:
+                    handle[0] = sd.open(part)
+                    sd.file_seek(handle[0], written[0])
+                sd.file_write(handle[0], data)
+            written[0] += len(data)
+
         t0 = time.ticks_ms()
         chapters, paras = epub.convert(lambda off, n: sd.read(src, off, n), size,
-                                       lambda data: sd.file_write(fh, data), progress)
-        sd.close(fh)
+                                       write, progress)
+        fh = handle[0]
+        if fh is not None:
+            sd.close(fh)
         fh = None
+        if sd.get_file_size(part) != written[0]:
+            raise OSError("size mismatch: %d written, %d on card"
+                          % (written[0], sd.get_file_size(part)))
         print("_prepare_epub:", epub_file, chapters, "chapters,", paras, "paragraphs,",
               time.ticks_diff(time.ticks_ms(), t0), "ms")
         if not sd.rename(part, "books/" + txt):
@@ -1042,11 +1064,11 @@ def _prepare_epub(epub_file):
             err = "not enough memory for this EPUB"
         else:
             err = "couldn't convert this EPUB"
-        if fh is not None:
-            try:
-                sd.close(fh)
-            except Exception:
-                pass
+        try:
+            if handle[0] is not None:
+                sd.close(handle[0])
+        except Exception:
+            pass
         try:
             if sd.exists(part):
                 sd.remove(part)

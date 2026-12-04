@@ -115,7 +115,10 @@ def _rename(old, new):
         return False
     os.rename(_p(old), _p(new))
     return True
+def _file_seek(h, pos):
+    h.pos = pos
 SD.open = _Handle
+SD.file_seek = _file_seek
 SD.file_write = _file_write
 SD.close = _close
 SD.rename = _rename
