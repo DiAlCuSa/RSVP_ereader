@@ -8,10 +8,12 @@
 # from the RSVP Nano reading engine); this file is the UI on top of it.
 #
 # Reading:  tap left = slower, tap right = faster (5 wpm steps),
-#           tap center = pause (at the end of the sentence by default -- tap
-#           center again while waiting to pause at once; see Settings),
+#           tap center = pause on the current word (or at the end of the
+#           sentence with Settings -> Pause: Sentence end), hold = page view,
 #           swipe left = back to the start of the sentence (and pause),
 #           swipe right = skip 10 words ahead.
+# Paused on a word: tap center = resume, tap left/right = speed,
+#           swipe left/right = sentence back / 10 words ahead, hold = page view.
 # Paused (page view, the paragraph around the current word):
 #           tap a word = move there, tap it again (or the footer) = resume,
 #           swipe up = next page, swipe down = previous page (like scrolling
@@ -70,13 +72,21 @@ def _list_books():
         entries = sd.read_directory("books")
         if entries is None:
             return []
-        names = [e["filename"] for e in entries
+        files = [e["filename"] for e in entries
                  if not e.get("is_directory")
-                 and e["filename"].endswith(".txt")
                  and not e["filename"].startswith(".")]
+        names = [f for f in files if f.endswith(".txt")]
+        # An .epub is listed until it has been converted to a .txt of the
+        # same name (see _prepare_epub); after that only the .txt shows.
+        for f in files:
+            if f.lower().endswith(".epub") and _epub_txt(f) not in names:
+                names.append(f)
         return sorted(names)
     except:
         return []
+
+def _epub_txt(epub_file):
+    return epub_file[:-5] + ".txt"
 
 def _pos_path(book_file):
     return "positions/" + book_file.replace(".txt", ".pos")
@@ -176,7 +186,9 @@ FONT_STYLES = [
 # behaviour). Fixed: each bonus adds % x 200ms regardless of speed (RSVP
 # Nano's model) -- identical at 300 wpm, longer pauses below/above it.
 TIMINGS       = ("Scaled", "Fixed")
-PAUSE_MODES   = ("Sentence end", "Instant")
+# Instant is first, i.e. the default: "Sentence end" kept reading several
+# words after the tap, which felt like the tap hadn't worked.
+PAUSE_MODES   = ("Instant", "Sentence end")
 CONTEXT_MODES = ("Off", "On")
 
 _SETTINGS_PATH = "settings.txt"
@@ -290,11 +302,20 @@ _ts     = None
 _tt     = 0
 _tw     = False
 _tlast  = None    # most recent touch point while finger is down, for swipe distance
+_tzeros = 0       # consecutive "no touch" polls since the finger was last seen
+_tlong  = False   # this press already fired 'long_press'
+
+# A hold this long is a long press while reading or paused on a word (opens
+# the page view). The page view and menus keep the longer 1.5 s hold to exit.
+LONG_PRESS_MS = 800
+# "No touch" polls in a row before a press counts as released: the panel can
+# drop out for a poll mid-press, which used to split or lose taps.
+_RELEASE_POLLS = 3
 _tap_xy = (0, 0)  # start point of the most recently classified gesture
 
 def _clear_touch():
-    global _ts, _tw, _tlast
-    _ts = None; _tw = False; _tlast = None
+    global _ts, _tw, _tlast, _tzeros, _tlong
+    _ts = None; _tw = False; _tlast = None; _tzeros = 0; _tlong = False
 
 def _get_touch():
     """Get touch in landscape coords. Returns (lx, ly) or (0, 0)."""
@@ -339,25 +360,38 @@ def _classify_release(s, e, dur, max_dur):
     else:                  return 'tap_center'
 
 def _poll_gesture():
-    global _ts, _tt, _tw, _tlast
+    """Non-blocking (reading loop). Returns a gesture once the finger is
+    lifted, or 'long_press' as soon as a press passes LONG_PRESS_MS."""
+    global _ts, _tt, _tw, _tlast, _tzeros, _tlong
     tp  = _get_touch()
     now = time.ticks_ms()
     if tp != (0, 0):
+        _tzeros = 0
         if _ts is None:
-            _ts = tp; _tt = now
+            _ts = tp; _tt = now; _tlong = False
         _tlast = tp
         _tw = True
+        if not _tlong and time.ticks_diff(now, _tt) > LONG_PRESS_MS:
+            s, e = _ts, _tlast
+            if abs(e[0] - s[0]) < SWIPE_THRESHOLD and abs(e[1] - s[1]) < VSWIPE_THRESHOLD:
+                _tlong = True
+                return 'long_press'
         return None
-    else:
-        if not _tw or _ts is None:
-            return None
-        s = _ts
-        e = _tlast if _tlast is not None else s
-        dur = time.ticks_diff(now, _tt)
-        _ts = None; _tw = False; _tlast = None
-        return _classify_release(s, e, dur, 1000)
+    if not _tw or _ts is None:
+        return None
+    _tzeros += 1
+    if _tzeros < _RELEASE_POLLS:
+        return None
+    s = _ts
+    e = _tlast if _tlast is not None else s
+    dur = time.ticks_diff(now, _tt)
+    long_done = _tlong
+    _ts = None; _tw = False; _tlast = None; _tzeros = 0; _tlong = False
+    if long_done:
+        return None   # its long_press was already reported
+    return _classify_release(s, e, dur, 1500)
 
-def _wait_gesture():
+def _wait_gesture(long_ms=1500):
     global _ts, _tt, _tw, _tlast
     _ts = None; _tw = False; _tlast = None
     zeros = 0
@@ -370,7 +404,10 @@ def _wait_gesture():
                 _ts = tp; _tt = now
             _tlast = tp
             _tw = True
-            if time.ticks_diff(now, _tt) > 1500:
+            # A finger that has moved is a slow swipe, not a hold.
+            if (time.ticks_diff(now, _tt) > long_ms
+                    and abs(tp[0] - _ts[0]) < SWIPE_THRESHOLD
+                    and abs(tp[1] - _ts[1]) < VSWIPE_THRESHOLD):
                 _ts = None; _tw = False; _tlast = None
                 return 'long_press'
         else:
@@ -950,6 +987,80 @@ def _chapter_menu(book, book_file, cursor):
                    footer="tap middle = go to chapter     hold = back")
     return None if k is None else book.chapters[k][0]
 
+# ---- EPUB import ----
+def _prepare_epub(epub_file):
+    """Converts books/<name>.epub to books/<name>.txt the first time it's
+    opened (see epub.py), with a progress bar; touching the screen cancels.
+    The text is written to a hidden .part file and only renamed to .txt once
+    complete, so an interrupted conversion (power off, cancel) never leaves
+    a half book behind. Returns the .txt file name, or None."""
+    src  = "books/" + epub_file
+    txt  = _epub_txt(epub_file)
+    part = "books/." + txt + ".part"
+    _message("Preparing book...", "first time only   touch the screen to cancel")
+    bar_y = H // 2 + 28
+    land_fill_rect(40, bar_y, W - 80, 6, DIM)
+    lcd.swap()
+    _wait_lift()
+    drawn = [0]
+
+    def progress(done, total):
+        w = (W - 80) * done // total if total else 0
+        if w > drawn[0]:
+            land_fill_rect(40, bar_y, w, 6, ACCENT)
+            lcd.swap()
+            drawn[0] = w
+        return _get_touch() != (0, 0)
+
+    gc.collect()
+    fh = None
+    err = None
+    try:
+        import epub
+        size = sd.get_file_size(src)
+        if sd.exists(part):
+            sd.remove(part)
+        sd.write(part, b"", True)   # create it empty, then append via a handle
+        fh = sd.open(part)
+        t0 = time.ticks_ms()
+        chapters, paras = epub.convert(lambda off, n: sd.read(src, off, n), size,
+                                       lambda data: sd.file_write(fh, data), progress)
+        sd.close(fh)
+        fh = None
+        print("_prepare_epub:", epub_file, chapters, "chapters,", paras, "paragraphs,",
+              time.ticks_diff(time.ticks_ms(), t0), "ms")
+        if not sd.rename(part, "books/" + txt):
+            raise OSError("rename failed")
+    except Exception as e:
+        print("_prepare_epub: FAILED:", repr(e))
+        name = type(e).__name__
+        if name == "Cancelled":
+            err = None
+        elif name == "EpubError":
+            err = str(e)
+        elif isinstance(e, MemoryError):
+            err = "not enough memory for this EPUB"
+        else:
+            err = "couldn't convert this EPUB"
+        if fh is not None:
+            try:
+                sd.close(fh)
+            except Exception:
+                pass
+        try:
+            if sd.exists(part):
+                sd.remove(part)
+        except Exception:
+            pass
+        _wait_lift()
+        if err:
+            _message("Can't open this book", err[:76])
+            time.sleep_ms(3000)
+        return None
+    gc.collect()
+    _wait_lift()
+    return txt
+
 # ------------------------------------------------------------------ #
 # Reader                                                               #
 # ------------------------------------------------------------------ #
@@ -1010,7 +1121,7 @@ def _read_book(book_file, book_name):
 
     book = _open_book(path, file_size, book_file, ck)
     fixed          = TIMING_IDX == 1
-    sentence_pause = PAUSE_IDX == 0
+    sentence_pause = PAUSE_IDX == 1
     context_on     = CONTEXT_IDX == 1
 
     idx = start_word
@@ -1033,6 +1144,11 @@ def _read_book(book_file, book_name):
         _word_rects = []
         _overlay_until = None
 
+    def ctx_for(i):
+        if not context_on:
+            return None
+        return lambda mb, ma: book.context(i, mb, ma)
+
     enter_reading()
     pause_pending = False
     save_counter  = 0
@@ -1044,10 +1160,7 @@ def _read_book(book_file, book_name):
         duration = eng.word_duration_ms(word, nxt, wpm, fixed)
         deadline = time.ticks_add(last_advance, duration)
 
-        ctx = None
-        if context_on:
-            ctx = lambda mb, ma, i=idx: book.context(i, mb, ma)
-        _draw_word(word, ctx)
+        _draw_word(word, ctx_for(idx))
         _draw_status(wpm, "..II" if pause_pending else ">", title_fn(idx),
                      book.offset_of(idx), file_size, _time_left(book, idx, wpm))
         _update_overlay()
@@ -1061,13 +1174,16 @@ def _read_book(book_file, book_name):
             if gesture: break
             time.sleep_ms(5)
 
-        pause_at = None   # pause and open the page view at this word
+        pause_at = None   # open the page view at this word
+        hold_at  = None   # pause on this word, staying in the RSVP view
         jump     = None   # continue reading at this word
 
         if gesture == 'tap_center':
             if sentence_pause and not pause_pending:
                 pause_pending = True   # finish the sentence first
                 continue
+            hold_at = idx
+        elif gesture == 'long_press':
             pause_at = idx
         elif gesture in ('tap_left', 'tap_right'):
             wpm = _step_wpm(wpm, -1 if gesture == 'tap_left' else 1)
@@ -1076,7 +1192,7 @@ def _read_book(book_file, book_name):
             continue
         elif gesture == 'swipe_left':
             _loading_if_far(book, idx - 200)
-            pause_at = book.rewind_sentence(idx)
+            hold_at = book.rewind_sentence(idx)
         elif gesture == 'swipe_right':
             j = idx
             for _ in range(_SWIPE_JUMP_WORDS):
@@ -1089,7 +1205,7 @@ def _read_book(book_file, book_name):
             if pause_pending and (nxt is None or eng.ends_sentence(word, nxt)):
                 # Pause on the first word of the next sentence, which is
                 # where reading resumes.
-                pause_at = idx + 1 if nxt is not None else idx
+                hold_at = idx + 1 if nxt is not None else idx
             else:
                 last_advance = time.ticks_add(last_advance, duration)
                 # Drift-free: advance by the duration, not to "now" -- but
@@ -1100,6 +1216,50 @@ def _read_book(book_file, book_name):
                 idx += 1
                 word = nxt
                 save_counter += 1
+
+        if hold_at is not None:
+            # Paused on a word: the RSVP view stays, with "II" in the status
+            # line. Tap center resumes; hold opens the page view.
+            pause_pending = False
+            idx = hold_at
+            book.pin = idx
+            word = book.word(idx)
+            _save_pos(book_file, idx, wpm, book)
+            _wait_lift()
+            _clear_touch()
+            while True:
+                _draw_word(word, ctx_for(idx))
+                _draw_status(wpm, "II", title_fn(idx), book.offset_of(idx),
+                             file_size, _time_left(book, idx, wpm))
+                lcd.swap()
+                g = _wait_gesture(LONG_PRESS_MS)
+                if g == 'tap_center':
+                    break
+                if g == 'long_press':
+                    pause_at = idx
+                    break
+                if g in ('tap_left', 'tap_right'):
+                    wpm = _step_wpm(wpm, -1 if g == 'tap_left' else 1)
+                    _show_speed_overlay(wpm)
+                elif g == 'swipe_left':
+                    _loading_if_far(book, idx - 200)
+                    idx = book.rewind_sentence(idx)  # or the previous one
+                elif g == 'swipe_right':
+                    for _ in range(_SWIPE_JUMP_WORDS):
+                        if book.get(idx + 1) is None:
+                            break
+                        idx += 1
+                else:
+                    continue
+                book.pin = idx
+                word = book.word(idx)
+            if pause_at is None:
+                _save_pos(book_file, idx, wpm, book)
+                _wait_lift()
+                _clear_touch()
+                _update_overlay()
+                last_advance = time.ticks_ms()
+                continue
 
         if pause_at is not None:
             pause_pending = False
@@ -1143,6 +1303,9 @@ def _book_menu(book_files):
     book instead."""
     labels = []
     for b in book_files:
+        if b.lower().endswith(".epub"):
+            labels.append(b[:-5][:28])
+            continue
         name = b.replace(".txt", "")[:28]
         if _load_pos(b)[0] > 0:
             name += " ..."
@@ -1230,6 +1393,10 @@ def run():
             _settings_menu()
             continue
         chosen    = book_files[idx]
+        if chosen.lower().endswith(".epub"):
+            chosen = _prepare_epub(chosen)
+            if chosen is None:
+                continue
         book_name = chosen.replace(".txt", "")
         _read_book(chosen, book_name)
 
