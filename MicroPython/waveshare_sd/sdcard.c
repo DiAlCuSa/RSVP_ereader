@@ -60,20 +60,23 @@ static void sd_spi_read_buf(uint8_t *dst, size_t len)
     spi_write_read_blocking(SD_SPI, dst, dst, len);
 }
 
+// Wait until the card stops signalling busy (MISO held low while it programs
+// a written block). Time-based: a write can keep the card busy for up to
+// 250 ms (SD spec), far longer than the old 10000-transfer loop (a few ms at
+// 25 MHz), whose timeout was also ignored -- the next command then hit a busy
+// card and failed, which showed up as random EIO on back-to-back writes.
+#define SD_READY_TIMEOUT_US (500 * 1000)
 static bool sd_wait_ready(void)
 {
-    uint8_t response;
-    uint32_t timeout = 10000; // Add timeout to prevent infinite loop
+    uint32_t start = time_us_32();
     do
     {
-        response = sd_spi_write_read(0xFF);
-        timeout--;
-        if (timeout == 0)
+        if (sd_spi_write_read(0xFF) == 0xFF)
         {
-            return false; // Timeout occurred
+            return true;
         }
-    } while (response != 0xFF);
-    return true; // Success
+    } while ((time_us_32() - start) < SD_READY_TIMEOUT_US);
+    return false; // Still busy after 500 ms
 }
 
 static uint8_t sd_send_command(uint8_t cmd, uint32_t arg)
@@ -101,8 +104,13 @@ static uint8_t sd_send_command(uint8_t cmd, uint32_t arg)
     }
     packet[5] = crc;
 
-    // Send command
+    // Send command, once the card is no longer busy from a previous write
+    // (CMD0 is the reset sent before the card is in SPI mode: never wait).
     sd_cs_select();
+    if (cmd != SD_CMD0 && !sd_wait_ready())
+    {
+        return 0xFF; // caller treats non-zero as failure and deselects
+    }
     sd_spi_write_buf(packet, 6);
 
     // Wait for response (R1) - but with timeout
@@ -202,10 +210,10 @@ sd_error_t sd_write_block(uint32_t block, const uint8_t *buffer)
 
     // Wait for programming to finish
     sd_cs_select();
-    sd_wait_ready();
+    bool ready = sd_wait_ready();
     sd_cs_deselect();
 
-    return SD_OK;
+    return ready ? SD_OK : SD_ERROR_WRITE_FAILED;
 }
 
 sd_error_t sd_read_blocks(uint32_t start_block, uint32_t num_blocks, uint8_t *buffer)

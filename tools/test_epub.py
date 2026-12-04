@@ -166,7 +166,42 @@ try:
 except epub.Cancelled:
     check("cancel", True)
 
-# 7. Optional: real EPUBs vs tools/book2txt.py (ignoring dash style and
+# 7. convert_to_file: a card that rejects some appends (busy -> EIO) still
+#    ends up with exactly the right text, thanks to the retries
+class FakeSD:
+    def __init__(self, files, fail_every):
+        self.files, self.fail_every, self.calls = files, fail_every, 0
+    def get_file_size(self, p): return len(self.files[p])
+    def exists(self, p): return p in self.files
+    def remove(self, p): del self.files[p]
+    def read(self, p, off, n): return bytes(self.files[p][off:off + n])
+    def write(self, p, d, ow):
+        self.files[p] = bytearray(d); return True
+    def open(self, p): return [p, 0]
+    def file_seek(self, h, pos): h[1] = pos
+    def close(self, h): pass
+    def file_write(self, h, d):
+        self.calls += 1
+        f = self.files[h[0]]
+        if self.calls % self.fail_every == 0:
+            f[h[1]:h[1] + len(d) // 2] = d[:len(d) // 2]   # half-written, then EIO
+            h[1] += len(d) // 2
+            raise OSError(5)
+        f[h[1]:h[1] + len(d)] = d
+        h[1] += len(d)
+fake = FakeSD({"books/b.epub": bytearray(data)}, fail_every=4)
+ch, pa, n = epub.convert_to_file(fake, "books/b.epub", "books/b.txt", log=lambda m: None)
+ref, _, _ = convert(data)
+check("retried appends give identical text",
+      bytes(fake.files["books/b.txt"]).decode() == ref and n == len(ref.encode()), (n, fake.calls))
+fake = FakeSD({"books/b.epub": bytearray(data)}, fail_every=1)
+try:
+    epub.convert_to_file(fake, "books/b.epub", "books/b.txt", log=lambda m: None)
+    check("persistent failure reported", False)
+except epub.StepError as e:
+    check("persistent failure reported with its step", str(e).startswith("append at"), str(e))
+
+# 8. Optional: real EPUBs vs tools/book2txt.py (ignoring dash style and
 #    characters the device font can't draw anyway)
 if len(sys.argv) > 1:
     import difflib

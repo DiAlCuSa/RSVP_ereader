@@ -15,7 +15,11 @@
 # 2 KB at a time and never held whole. Inflating needs a 32 KB window.
 
 import gc
+import time
 import rsvp_engine as eng
+
+if not hasattr(time, "sleep_ms"):   # CPython (tests)
+    time.sleep_ms = lambda ms: time.sleep(ms / 1000)
 
 try:
     import deflate  # MicroPython
@@ -904,7 +908,20 @@ def convert_to_file(sd, src, dst, progress=None, log=print):
                 step[0] = "seek in text file"
                 sd.file_seek(handle[0], written[0])
             step[0] = "append at %d" % written[0]
-            sd.file_write(handle[0], data)
+            # A busy card can reject a write (EIO); rewriting the same bytes
+            # at the same position is harmless, so retry a couple of times.
+            for attempt in range(3):
+                try:
+                    if attempt:
+                        time.sleep_ms(100 * attempt)
+                        sd.file_seek(handle[0], written[0])
+                    sd.file_write(handle[0], data)
+                    break
+                except OSError as e:
+                    log("convert_to_file: append at %d failed (try %d): %r"
+                        % (written[0], attempt + 1, e))
+                    if attempt == 2:
+                        raise
         written[0] += len(data)
         step[0] = "convert"
 

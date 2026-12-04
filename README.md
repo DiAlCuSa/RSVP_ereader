@@ -262,11 +262,13 @@ Chapters from an EPUB's table of contents (or a PDF's bookmarks) are written as 
 
 ## Building the firmware
 
-The firmware is Waveshare's official MicroPython build for this board, targeting the RP2350B (48-GPIO) chip variant, with three fixes applied to `waveshare_sd.c` (mirrored under `MicroPython/waveshare_sd/` in this repo):
+The firmware is Waveshare's official MicroPython build for this board, targeting the RP2350B (48-GPIO) chip variant, with these fixes applied to `waveshare_sd.c` and `sdcard.c` (mirrored under `MicroPython/waveshare_sd/` in this repo):
 
 1. A stack buffer overflow in `waveshare_sd_read()` — an unused null-terminator write landing one byte past the end of the read buffer on every full (non-EOF) read.
 2. An argument-parsing bug where the read offset was silently ignored whenever a byte count was also passed, causing every chunked read after the first to re-read from the start of the file instead of the requested position.
 3. `file_read()`, `file_seek()` and `file_write()` cast the file object pointer straight to the FAT file struct, skipping the MicroPython object header, so every field was read 4 bytes off: `file_write()` wrote to the wrong sectors (and left the driver unable to find directories until a reset). These builds also export `waveshare_sd.FILE_HANDLES_OK`; the app only uses file handles (to write converted EPUBs) when it's present.
+
+4. `sdcard.c` waited only a few milliseconds for the card to finish programming a written block (an SD card may take up to 250 ms), ignored that timeout, and sent the next command without checking the card was ready. Single writes (positions, settings) never noticed; long runs of writes failed at random with `EIO`. It now waits up to 500 ms, before every command and after every write, and reports a write that never finishes.
 
 Separately, the FAT driver's `rename()` leaves an invalid long-filename entry (macOS's `fsck_msdos` flags it), so the app never renames files.
 
