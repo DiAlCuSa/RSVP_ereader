@@ -180,7 +180,7 @@ THEMES = [
     ("Green",  0x364E),
 ]
 DEVICE_NAMES = [
-"Baba-Yaga", "La Paca", "Fata Morgana", "Don Roberto"]
+"Baba-Yaga", "La Paca", "Fata Morgana", "Totopo"]
 # Fonts here are style variations on the single built-in 8x8 font (see
 # rsvp_lcd.py) — there's no real alternate-typeface bitmap data available
 # on this device, so "font" means normal / bold / wide / outline strokes,
