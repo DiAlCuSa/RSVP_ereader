@@ -4,6 +4,9 @@ An RSVP (Rapid Serial Visual Presentation) speed-reader for the [Waveshare RP235
 
 ## Features
 
+See the [User manual](#user-manual) for how to use each one.
+
+
 - RSVP word-flashing with the focus letter (ORP) pinned to a fixed anchor point, framed by guide marks, so your eye never moves
 - Adaptive per-word timing ported from RSVP Nano: extra time for long, complex (syllables, numbers, ALL CAPS) and punctuated words, with no full-stop pause after abbreviations like "Mr." or "U.S."
 - 150–500 wpm in 5 wpm steps, with a large speed overlay on every change
@@ -70,37 +73,162 @@ mpremote cp boot.py main.py rsvp.py rsvp_engine.py rsvp_lcd.py :
 
 ### 3. Add some books
 
-Insert the SD card and drop `.txt` files into a `books/` folder at its root — the app creates `books/` and `positions/` itself on first run if they're missing.
+Insert the SD card and drop `.txt` files into a `books/` folder at its root — the app creates `books/` and `positions/` itself on first run if they're missing. To convert EPUB or PDF books, see [Preparing books](#preparing-books).
 
 ### 4. Reset
 
 Power-cycle the board. `main.py` runs automatically and starts the reader.
 
-## Controls
+## User manual
+
+### Turning it on and off
+
+- **On:** press the power button. The boot screen shows the device name (pick it in Settings) and the battery level, then the book menu opens.
+- **Off:** press the **refresh** button. This board uses a separate button to cut power. Your reading position is already saved (see [Progress and saving](#progress-and-saving)), so you can turn it off at any time.
+
+### Gesture basics
+
+Everything is controlled by touch, holding the device in landscape. The screen is split into three vertical zones:
+
+```
+┌──────────────┬──────────────┬──────────────┐
+│     LEFT     │    CENTER    │    RIGHT     │
+│    third     │    third     │    third     │
+└──────────────┴──────────────┴──────────────┘
+```
+
+| Gesture | How |
+|---|---|
+| **Tap** | Quick touch in one of the three zones |
+| **Swipe left / right** | Drag horizontally at least ~⅛ of the screen width |
+| **Swipe up / down** | Drag vertically (only used in the page view) |
+| **Hold** | Keep your finger down for 1.5 s |
+
+### Book menu
+
+Lists every `.txt` file in `books/` on the SD card. Books you have already started end with `...`. **Settings** is always the last entry.
 
 | Gesture | Action |
 |---|---|
-While reading:
+| Tap left / right | Previous / next entry |
+| Swipe left / right | Jump a full screen of entries up / down |
+| Tap center | Open the selected book (or Settings) |
+
+Opening a book you've started resumes exactly where you left off, at the speed you were reading.
+
+### Reading screen
+
+```
+ Book title | Chapter 3                                         ▮▮▮▯ 74%
+ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ← progress bar
+                       ▼
+                 extra│o│rdinary                                    ← focus letter in the accent color
+                       ▲
+ << slower        > 300 wpm   42%   1h05m left              faster >>
+```
+
+- **Header:** book title (plus the current chapter, once chapters have been found), battery, and a progress bar across the screen.
+- **Word:** one word at a time. Its focus letter (the optimal recognition point) is always at the same spot, between the guide marks, so your eyes stay still.
+- **Status line:** state (`>` reading, `..II` pause pending), speed, percentage read and estimated time left at the current speed.
 
 | Gesture | Action |
 |---|---|
-| Tap left third of the screen | Slow down (5 wpm) |
-| Tap right third | Speed up (5 wpm) |
-| Tap center | Pause at the end of the sentence (tap again to pause right away) |
-| Swipe left | Back to the start of the sentence, and pause |
+| Tap left | Slower (−5 wpm) |
+| Tap right | Faster (+5 wpm) |
+| Tap center | Pause at the end of the current sentence (`..II` appears). Tap center again to pause immediately |
+| Swipe left | Go back to the start of the current sentence and pause |
 | Swipe right | Skip 10 words ahead |
 
-While paused (page view):
+Speed goes from **150 to 500 wpm** (150 for a new book). Each change briefly shows the new speed in large text and restarts the current word at the new pace.
+
+Words aren't all shown for the same time: long or complex words (many syllables, numbers, ALL CAPS) and punctuation (commas, sentence ends, dashes) get extra time, so the rhythm follows the text. Abbreviations like "Mr." or "U.S." don't get a full-stop pause.
+
+### Page view (when paused)
+
+Pausing shows the page of text around your position, with the current word highlighted. Use it to see the context, move to a different word, or change page or chapter.
 
 | Gesture | Action |
 |---|---|
-| Tap a word | Move your reading position there |
-| Tap the highlighted word again, or the footer | Resume reading |
+| Tap a word | Move your position to that word |
+| Tap the highlighted word again, or the footer | Resume reading from there |
 | Swipe left / right | Previous / next page |
-| Swipe up or down | Chapter list (the first time, the book is scanned once and the result saved) |
-| Long-press | Return to the book menu |
+| Swipe up or down | Open the chapter list |
+| Hold | Save and go back to the book menu |
 
-From the book menu, select **Settings** to change the color theme, device name, font style, timing model (Scaled / Fixed), pause mode (Sentence end / Instant) and context words (Off / On).
+The footer is a reminder of these gestures: `tap word=move, again=read  swipe </>=page  swipe ^v=chapters  hold=exit`.
+
+### Chapters
+
+The first time you open the chapter list for a book, the reader asks **Find chapters?**: tap to scan the book, hold to cancel. The scan reads the whole book once and shows a progress bar. Touch the screen to cancel it. The result is saved to `positions/<book>.idx`, so it only happens once per book (and again only if the file changes). After the scan, the header shows the current chapter and the time-left estimate becomes exact.
+
+Lines are recognized as chapter headings when they are short and look like `Chapter 1`, `Capítulo XII`, `Part Two`, `Libro 3`, `# Any title`, or a lone `Prologue` / `Prólogo` / `Epilogue` / `Epílogo`.
+
+| Gesture | Action |
+|---|---|
+| Tap left / right | Previous / next chapter |
+| Swipe left / right | Jump a full screen of chapters |
+| Tap center | Go to the selected chapter (opens the page view there) |
+| Hold | Back to the page view |
+
+The list opens with the chapter you're currently in selected.
+
+### Settings
+
+Open **Settings** from the end of the book menu.
+
+| Gesture | Action |
+|---|---|
+| Tap left / right | Previous / next setting |
+| Tap center | Change the selected setting to its next value (saved immediately) |
+| Hold | Back to the book menu |
+
+| Setting | Options (first = default) | What it does |
+|---|---|---|
+| **Theme** | Blue, Purple, Pink, Green | Accent color for the focus letter, progress bar, highlights and speed overlay |
+| **Name** | Baba-Yaga, La Paca, Fata Morgana | Name shown on the boot screen |
+| **Font** | Normal, Bold, Wide, Outline | Style of the flashed word: thicker strokes, wider letters, or a colored outline around each letter |
+| **Timing** | Scaled, Fixed | How extra time for long words and punctuation is calculated. *Scaled*: proportional to your speed. *Fixed*: a fixed amount per bonus (longer pauses at slow speeds, relatively longer at high speeds). Both are identical at 300 wpm |
+| **Pause** | Sentence end, Instant | What a center tap does while reading: finish the sentence first, or stop right away |
+| **Context** | Off, On | Shows the neighbouring words faded on both sides of the current word. Can slightly slow rendering at high speeds |
+
+Settings are saved to `settings.txt` on the SD card.
+
+### Progress and saving
+
+- Your position and speed are saved every 10 words and every time you pause, in `positions/<book>.pos`. Turning off the device without pausing loses at most a few words.
+- Resuming is instant, even deep into a long book: the reader saves a checkpoint of where it is in the file, not just a word count.
+- When you reach the end of a book, the screen shows **Finished!** and the saved position is cleared, so the next time it starts from the beginning.
+- If you replace a book's file with a different version, the reader detects the change and starts over (or from the saved word, if it still exists).
+
+### Battery indicator
+
+The battery percentage in the top-right corner calibrates itself: it learns this device's real full and empty levels over time (saved in `battery_cal.txt`). Until it has seen a wide enough range, it shows 100%. It becomes accurate after a few full charge/discharge cycles. The bar turns red at 20% or less.
+
+### Preparing books
+
+- Books must be plain `.txt` files in a `books/` folder at the root of the SD card. UTF-8 and Latin-1/Windows-1252 encodings both work.
+- Accented letters and Spanish punctuation (á, é, ñ, ü, ¡, ¿, ...) are displayed without accents (a, e, n, u, !, ?), because the device's font only has ASCII characters.
+- For best results, use one paragraph per line with a blank line between paragraphs, and put chapter titles on their own line (for example `# Chapter 1`).
+
+To convert an **EPUB or PDF**, use `tools/book2txt.py` on your computer. It extracts the text in reading order, detects chapters (from the table of contents when there is one), cleans up PDF headers, footers and page numbers, and writes a `.txt` in the format above:
+
+```sh
+python3 tools/book2txt.py my_book.epub                          # writes my_book.txt here
+python3 tools/book2txt.py book1.pdf book2.epub -d /Volumes/SD/books   # straight to the SD card
+```
+
+Options: `-o FILE` (output name, single input only), `--format plain|rsvp|none` (how chapter titles are marked; `plain` is the default), `--keep-unicode` (keep accents instead of converting to ASCII), `--no-chapters`. PDFs need `pip install pymupdf` (or `pypdf`). EPUBs need nothing extra.
+
+### Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| **No SD card!** on startup | Insert a FAT32 microSD card and restart |
+| The book menu only shows Settings | Put `.txt` files in the `books/` folder at the root of the SD card |
+| The board turns off when you release the power button | `boot.py` is missing from the device. Copy it again (it keeps the power on) |
+| Touch doesn't respond after running from Thonny | Thonny's Run / soft reset doesn't fully reset the touch controller. Unplug the board and turn it on again |
+| Tapping a word in the page view selects the line mirrored top ↔ bottom | Set `_TOUCH_FLIP_Y = False` in `rsvp.py` and copy it to the device again |
+
 
 ## Building the firmware
 
