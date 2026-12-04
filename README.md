@@ -10,7 +10,7 @@ See the [User manual](#user-manual) for how to use each one.
 - RSVP word-flashing with the focus letter (ORP) pinned to a fixed anchor point, framed by guide marks, so your eye never moves
 - Adaptive per-word timing ported from RSVP Nano: extra time for long, complex (syllables, numbers, ALL CAPS) and punctuated words, with no full-stop pause after abbreviations like "Mr." or "U.S."
 - 150–500 wpm in 5 wpm steps, with a large speed overlay on every change
-- Page view on pause: the paragraph around your current word, so you can see where you are, tap any word to move there, and page back and forth
+- Page view on pause: the paragraph around your current word, so you can see where you are, tap any word to move there, and scroll page by page
 - Sentence rewind, pause at the end of the sentence, optional faded neighbouring words, time left in the book
 - Chapter detection ("Chapter 1", "Capítulo XII", "# Title", "Prólogo", ...) with a jump-to-chapter list
 - Streams books directly from `.txt` files on an SD card (no need to fit the whole book in RAM), with position saved automatically and instant resume/rewind via saved read checkpoints
@@ -151,11 +151,12 @@ Pausing shows the page of text around your position, with the current word highl
 |---|---|
 | Tap a word | Move your position to that word |
 | Tap the highlighted word again, or the footer | Resume reading from there |
-| Swipe left / right | Previous / next page |
-| Swipe up or down | Open the chapter list |
+| Swipe up | Next page (like scrolling on a phone) |
+| Swipe down | Previous page |
+| Swipe left or right | Open the chapter list |
 | Hold | Save and go back to the book menu |
 
-The footer is a reminder of these gestures: `tap word=move, again=read  swipe </>=page  swipe ^v=chapters  hold=exit`.
+The footer is a reminder of these gestures: `tap word=move, again=read  swipe ^v=page  swipe </>=chapters  hold=exit`.
 
 ### Chapters
 
@@ -210,7 +211,7 @@ The battery percentage in the top-right corner calibrates itself: it learns this
 - Accented letters and Spanish punctuation (á, é, ñ, ü, ¡, ¿, ...) are displayed without accents (a, e, n, u, !, ?), because the device's font only has ASCII characters.
 - For best results, use one paragraph per line with a blank line between paragraphs, and put chapter titles on their own line (for example `# Chapter 1`).
 
-To convert an **EPUB or PDF**, use `tools/book2txt.py` on your computer. It extracts the text in reading order, detects chapters (from the table of contents when there is one), cleans up PDF headers, footers and page numbers, and writes a `.txt` in the format above:
+The device can't open EPUB or PDF files directly. To convert an **EPUB or PDF**, use `tools/book2txt.py` on your computer. It extracts the text in reading order, detects chapters (from the table of contents when there is one), cleans up PDF headers, footers and page numbers, and writes a `.txt` in the format above:
 
 ```sh
 python3 tools/book2txt.py my_book.epub                          # writes my_book.txt here
@@ -218,6 +219,8 @@ python3 tools/book2txt.py book1.pdf book2.epub -d /Volumes/SD/books   # straight
 ```
 
 Options: `-o FILE` (output name, single input only), `--format plain|rsvp|none` (how chapter titles are marked; `plain` is the default), `--keep-unicode` (keep accents instead of converting to ASCII), `--no-chapters`. PDFs need `pip install pymupdf` (or `pypdf`). EPUBs need nothing extra.
+
+Chapters from an EPUB's table of contents (or a PDF's bookmarks) are written as `# Title` lines, which the reader recognizes as chapters. The chapter list on the device then shows the same chapters as the original book.
 
 ### Troubleshooting
 

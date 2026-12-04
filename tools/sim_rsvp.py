@@ -173,9 +173,9 @@ tap(600, wait=3000)                 # reading: faster
 tap(600, wait=200)
 tap(320, wait=2000)                 # pause request (sentence end)
 tap(40, 16 + 3 * 18 + 8, wait=6000) # page view: tap a word on row 3
-swipe(500, 86, 300, 86)             # next page
-swipe(300, 86, 500, 86)             # previous page
-swipe(320, 140, 320, 60)            # swipe up: chapter list
+swipe(320, 140, 320, 60)            # swipe up: next page
+swipe(320, 60, 320, 140)            # swipe down: previous page
+swipe(300, 86, 500, 86)             # swipe right: chapter list
 tap(320, wait=500)                  # "Find chapters?" -> yes
 tap(600, wait=1500)                 # chapter list: next
 tap(600)                            # next

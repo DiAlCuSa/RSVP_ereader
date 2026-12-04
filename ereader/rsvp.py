@@ -14,7 +14,8 @@
 #           swipe right = skip 10 words ahead.
 # Paused (page view, the paragraph around the current word):
 #           tap a word = move there, tap it again (or the footer) = resume,
-#           swipe left/right = previous/next page, swipe up/down = chapters,
+#           swipe up = next page, swipe down = previous page (like scrolling
+#           a phone), swipe left/right = chapters,
 #           hold 1.5s = back to the book menu.
 
 import rsvp_lcd as lcd
@@ -781,7 +782,7 @@ PAGE_ROWS   = 8
 PAGE_Y0     = 16
 PAGE_LINE_H = 18              # 8x16 glyphs + 2px leading
 PAGE_TEXT_BOTTOM = PAGE_Y0 + PAGE_ROWS * PAGE_LINE_H
-PAGE_FOOTER = "tap word=move, again=read  swipe </>=page  swipe ^v=chapters  hold=exit"
+PAGE_FOOTER = "tap word=move, again=read  swipe ^v=page  swipe </>=chapters  hold=exit"
 PAGE_LEAD_WORDS = 12          # the page starts this many words before the current one
 
 def _heading_words(items):
@@ -872,20 +873,22 @@ def _page_view(book, idx, wpm, book_file, title_fn):
                             _draw_page_word(it, cursor, heads, erase=True)
                     lcd.swap()
                 continue
-            if g == 'swipe_left':
+            # Vertical swipes scroll the text like a phone: finger up = the
+            # text moves up = next page; finger down = previous page.
+            if g == 'swipe_down':
                 if page_start <= 0:
                     continue
                 _loading_if_far(book, page_start - PAGE_ROWS * PAGE_COLS // 2)
                 page_start = eng.prev_page_start(book, page_start, PAGE_COLS, PAGE_ROWS)
                 cursor = page_start
                 break
-            if g == 'swipe_right':
+            if g == 'swipe_up':
                 if book.get(end) is None:
                     continue
                 page_start = end
                 cursor = end
                 break
-            if g in ('swipe_up', 'swipe_down'):
+            if g in ('swipe_left', 'swipe_right'):
                 j = _chapter_menu(book, book_file, cursor)
                 if j is not None:
                     _loading_if_far(book, j)
