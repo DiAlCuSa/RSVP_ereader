@@ -1032,62 +1032,29 @@ def _prepare_epub(epub_file):
         return _get_touch() != (0, 0)
 
     gc.collect()
-    fh = None
     err = None
-    handle = [None]
     try:
         import epub
-        size = sd.get_file_size(src)
-        sd.write(marker, "converting\n", True)
-        if sd.exists(part):
-            sd.remove(part)
-        written = [0]
-
-        def write(data):
-            # The first piece creates the file with sd.write(), the same call
-            # that saves positions and settings (proven on hardware). Writing
-            # into an EMPTY file through a handle looked unsafe in fat32.c
-            # (it assumes a first cluster exists), so the handle is only
-            # opened afterwards, positioned at the end, to append the rest.
-            if written[0] == 0:
-                if not sd.write(part, data, True):
-                    raise OSError("sd.write failed")
-            else:
-                if handle[0] is None:
-                    handle[0] = sd.open(part)
-                    sd.file_seek(handle[0], written[0])
-                sd.file_write(handle[0], data)
-            written[0] += len(data)
-
+        try:
+            sd.write(marker, "converting\n", True)
+        except Exception as e:
+            raise epub.StepError("write marker: " + repr(e))
         t0 = time.ticks_ms()
-        chapters, paras = epub.convert(lambda off, n: sd.read(src, off, n), size,
-                                       write, progress)
-        fh = handle[0]
-        if fh is not None:
-            sd.close(fh)
-        fh = None
-        if sd.get_file_size(part) != written[0]:
-            raise OSError("size mismatch: %d written, %d on card"
-                          % (written[0], sd.get_file_size(part)))
+        chapters, paras, nbytes = epub.convert_to_file(sd, src, part, progress)
         print("_prepare_epub:", epub_file, chapters, "chapters,", paras, "paragraphs,",
-              time.ticks_diff(time.ticks_ms(), t0), "ms")
+              nbytes, "bytes,", time.ticks_diff(time.ticks_ms(), t0), "ms")
         sd.remove(marker)
     except Exception as e:
         print("_prepare_epub: FAILED:", repr(e))
         name = type(e).__name__
         if name == "Cancelled":
             err = None
-        elif name == "EpubError":
-            err = str(e)
+        elif name in ("EpubError", "StepError"):
+            err = str(e)      # StepError: "<step>: <error>", shown as is
         elif isinstance(e, MemoryError):
             err = "not enough memory for this EPUB"
         else:
-            err = "couldn't convert this EPUB"
-        try:
-            if handle[0] is not None:
-                sd.close(handle[0])
-        except Exception:
-            pass
+            err = "error: " + repr(e)
         for path in (part, marker):
             try:
                 if sd.exists(path):
@@ -1097,7 +1064,7 @@ def _prepare_epub(epub_file):
         _wait_lift()
         if err:
             _message("Can't open this book", err[:76])
-            time.sleep_ms(3000)
+            time.sleep_ms(6000)   # long enough to read (or photograph) the cause
         return None
     gc.collect()
     _wait_lift()

@@ -872,3 +872,67 @@ def convert(read, size, write, progress=None):
     if not out.paras:
         raise EpubError("no readable text in this EPUB")
     return out.chapters, out.paras
+
+
+# ------------------------------------------------------------------ #
+# EPUB on SD -> .txt on SD (shared by rsvp.py and tools/epub_debug.py)  #
+# ------------------------------------------------------------------ #
+class StepError(Exception):
+    """A failure in one of convert_to_file's SD steps; str() names the
+    step and the original error, for the on-screen message and logs."""
+
+
+def convert_to_file(sd, src, dst, progress=None, log=print):
+    """Converts EPUB `src` to text file `dst` (both SD paths, via the
+    waveshare_sd module `sd`). Returns (chapters, paragraphs, bytes).
+    The first piece creates the file with sd.write() (the call that saves
+    positions and settings, proven on hardware); the rest is appended
+    through a file handle, which needs firmware with FILE_HANDLES_OK."""
+    step = ["start"]
+    written = [0]
+    handle = [None]
+
+    def write(data):
+        if written[0] == 0:
+            step[0] = "create text file"
+            if not sd.write(dst, data, True):
+                raise OSError("sd.write returned False")
+        else:
+            if handle[0] is None:
+                step[0] = "open text file"
+                handle[0] = sd.open(dst)
+                step[0] = "seek in text file"
+                sd.file_seek(handle[0], written[0])
+            step[0] = "append at %d" % written[0]
+            sd.file_write(handle[0], data)
+        written[0] += len(data)
+        step[0] = "convert"
+
+    try:
+        step[0] = "file size"
+        size = sd.get_file_size(src)
+        if sd.exists(dst):
+            step[0] = "remove old text file"
+            sd.remove(dst)
+        step[0] = "convert"
+        ch, pa = convert(lambda off, n: sd.read(src, off, n), size, write, progress)
+        if handle[0] is not None:
+            step[0] = "close text file"
+            sd.close(handle[0])
+            handle[0] = None
+        step[0] = "check size"
+        on_card = sd.get_file_size(dst)
+        if on_card != written[0]:
+            raise OSError("%d bytes written but %d on the card" % (written[0], on_card))
+        return ch, pa, written[0]
+    except (EpubError, Cancelled, MemoryError):
+        raise
+    except Exception as e:
+        log("convert_to_file: failed at step '%s' after %d bytes: %r" % (step[0], written[0], e))
+        raise StepError("%s: %s" % (step[0], repr(e)))
+    finally:
+        if handle[0] is not None:
+            try:
+                sd.close(handle[0])
+            except Exception:
+                pass

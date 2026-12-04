@@ -124,3 +124,35 @@ except Exception as ex:
     print("  FAIL after %d ms, %d bytes of text, free %d" %
           (time.ticks_diff(time.ticks_ms(), t0), out[0], gc.mem_free()))
     sys.print_exception(ex)
+
+print()
+print("=== 4. Convert the first EPUB to a test text file, like the app does")
+OUT = "books/.epub_debug.txt"
+last[0] = 0
+out[0] = 0
+t0 = time.ticks_ms()
+def progress4(done, total):
+    pct = done * 100 // total
+    if pct >= last[0] + 20:
+        last[0] = pct - pct % 20
+        print("  %3d%%  %6d ms  free %6d" % (pct, time.ticks_diff(time.ticks_ms(), t0), gc.mem_free()))
+    return False
+try:
+    ch, pa, n = epub.convert_to_file(sd, src, OUT, progress4)
+    print("  DONE: %d chapters, %d paragraphs, %d bytes written, %d ms" %
+          (ch, pa, n, time.ticks_diff(time.ticks_ms(), t0)))
+    print("  size on card:", sd.get_file_size(OUT))
+    print("  start of text:", sd.read(OUT, 0, 120))
+    print("  books/ still lists:", isinstance(ls(), list))
+except Exception as ex:
+    print("  FAIL:", repr(ex))
+    sys.print_exception(ex)
+    print("  books/ lists:", ls())
+finally:
+    try:
+        if sd.exists(OUT):
+            sd.remove(OUT)
+            print("  test file removed")
+    except Exception as ex:
+        print("  could not remove test file:", repr(ex))
+
