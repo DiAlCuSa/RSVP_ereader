@@ -77,58 +77,91 @@ FONT_BOLD    = "bold"
 FONT_WIDE    = "wide"
 FONT_OUTLINE = "outline"
 
-def _blit_glyph(buf, x0, ly0, hscale, scale, fg, bg, extra_run=0):
-    """Blit one 8x8 glyph (buf: framebuf MONO_HLSB rows) at landscape
-    position (x0, ly0). fg/bg are plain RGB565 ints; bg=None skips
-    background pixels entirely (used for the outline halo pass, which
-    should only paint the glyph's own strokes, not punch a hole in
-    whatever is already drawn). extra_run widens each foreground run by
-    this many extra (unscaled-space) pixels, for a bold effect. hscale is
-    the horizontal scale (equals scale except for FONT_WIDE); each
-    contiguous horizontal run of same-value bits becomes a single native
-    fill_rect call (a 1-pixel-wide, N-tall strip in physical space)."""
-    for row in range(8):
-        b = buf[row]
-        for dy in range(scale):
-            ly2 = ly0 + row*scale + dy
-            if ly2 >= LAND_H or ly2 < 0: continue
-            px = LCD_WIDTH - 1 - ly2
-            if not (0 <= px < LCD_WIDTH): continue
+# Glyph rendering. Each character's foreground pixels are decoded once
+# from framebuf's built-in 8x8 font into horizontal runs (row, col, len)
+# and cached, so drawing a character is just one native fill_rect per run.
+# The `vscale` repeated rows of a run sit side by side in physical space
+# (landscape rows are physical columns), so they go out as ONE rect `vscale`
+# pixels wide instead of `vscale` 1-pixel strips -- 2-3x fewer native calls
+# for scaled text, which matters for both RSVP words and the page view.
+#
+# Background is painted once per string as a single rect BEFORE any glyph,
+# never per run. The old per-run renderer painted each glyph's background
+# runs after its foreground runs in the same row, which overwrote Bold's
+# widened strokes and most of Outline's halo -- a likely cause of the
+# 2026-08-04 report that choosing a font style "changes nothing".
+import framebuf as _fb
+_gbuf = bytearray(8)
+_gfb = _fb.FrameBuffer(_gbuf, 8, 8, _fb.MONO_HLSB)
+_glyph_cache = {}
+
+def _glyph_runs(ch):
+    runs = _glyph_cache.get(ch)
+    if runs is None:
+        _gfb.fill(0)
+        _gfb.text(ch, 0, 0, 1)
+        out = []
+        for row in range(8):
+            b = _gbuf[row]
             col = 0
             while col < 8:
-                bit = bool(b & (0x80 >> col))
-                end = col + 1
-                while end < 8 and bool(b & (0x80 >> end)) == bit:
-                    end += 1
-                run = (end - col) * hscale
-                if bit and extra_run:
-                    run += extra_run
-                lx_start = max(x0 + col * hscale, 0)
-                lx_end   = min(x0 + col * hscale + run, LAND_W)
-                if lx_end > lx_start:
-                    if bit:
-                        _lcd.fill_rect(px, lx_start, 1, lx_end - lx_start, fg)
-                    elif bg is not None:
-                        _lcd.fill_rect(px, lx_start, 1, lx_end - lx_start, bg)
-                col = end
+                if b & (0x80 >> col):
+                    end = col + 1
+                    while end < 8 and b & (0x80 >> end):
+                        end += 1
+                    out.append((row, col, end - col))
+                    col = end
+                else:
+                    col += 1
+        runs = tuple(out)
+        _glyph_cache[ch] = runs
+    return runs
+
+def _blit_runs(runs, x0, ly0, hscale, vscale, fg, extra_run=0):
+    """Draws cached glyph runs at landscape (x0, ly0). extra_run widens each
+    run by that many pixels (bold)."""
+    fill = _lcd.fill_rect
+    for row, col, n in runs:
+        ly_a = ly0 + row * vscale
+        ly_b = ly_a + vscale
+        if ly_a < 0:
+            ly_a = 0
+        if ly_b > LAND_H:
+            ly_b = LAND_H
+        if ly_a >= ly_b:
+            continue
+        lx_a = x0 + col * hscale
+        lx_b = lx_a + n * hscale + extra_run
+        if lx_a < 0:
+            lx_a = 0
+        if lx_b > LAND_W:
+            lx_b = LAND_W
+        if lx_b > lx_a:
+            fill(LCD_WIDTH - ly_b, lx_a, ly_b - ly_a, lx_b - lx_a, fg)
 
 def _draw_text_big_land(lx, ly, text, color, bg=None, scale=2,
-                         style=FONT_NORMAL, outline_color=None):
-    import framebuf as fb_mod
-    buf     = bytearray(8)
-    fb_char = fb_mod.FrameBuffer(buf, 8, 8, fb_mod.MONO_HLSB)
-    hscale    = scale + 1 if style == FONT_WIDE else scale
+                         style=FONT_NORMAL, outline_color=None, hscale=None):
+    """Draws `text` at landscape (lx, ly). `scale` is the vertical scale;
+    the horizontal scale is `hscale` if given (e.g. 1 with scale=2 for the
+    page view's 8x16 text), else `scale`, or scale+1 for FONT_WIDE. Stops at
+    the right screen edge."""
+    hs = hscale if hscale else (scale + 1 if style == FONT_WIDE else scale)
     extra_run = scale if style == FONT_BOLD else 0
     oc = outline_color if outline_color is not None else DARKGREY
+    cw = 8 * hs
+    n = min(len(text), max(0, (LAND_W - lx) // cw))
+    if bg is not None and n:
+        land_fill_rect(lx, ly, n * cw, 8 * scale, bg)
     x = lx
-    for ch in text:
-        if x + 8*hscale > LAND_W: break
-        fb_char.fill(0); fb_char.text(ch, 0, 0, 1)
-        if style == FONT_OUTLINE:
-            for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                _blit_glyph(buf, x + ox, ly + oy, hscale, scale, oc, None)
-        _blit_glyph(buf, x, ly, hscale, scale, color, bg, extra_run)
-        x += 8*hscale
+    for k in range(n):
+        ch = text[k]
+        if ch != " ":
+            runs = _glyph_runs(ch)
+            if style == FONT_OUTLINE:
+                for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    _blit_runs(runs, x + ox, ly + oy, hs, scale, oc)
+            _blit_runs(runs, x, ly, hs, scale, color, extra_run)
+        x += cw
 
 def land_draw_text(lx, ly, text, color, bg=None):
     _draw_text_big_land(lx, ly, text, color, bg=bg, scale=1)
