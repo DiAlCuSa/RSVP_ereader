@@ -4,11 +4,14 @@ An RSVP (Rapid Serial Visual Presentation) speed-reader for the [Waveshare RP235
 
 ## Features
 
-- RSVP word-flashing with ORP (optimal recognition point) letter highlighting
-- Adaptive per-word timing — longer words and punctuation get a little more time on screen
-- Touch gesture controls: tap to change speed or pause, swipe to rewind/skip ~10 words
-- Streams books directly from `.txt` files on an SD card (no need to fit the whole book in RAM), with position saved automatically so you resume where you left off
-- Settings menu: color theme, device name, and font style (bold / wide / outline)
+- RSVP word-flashing with the focus letter (ORP) pinned to a fixed anchor point, framed by guide marks, so your eye never moves
+- Adaptive per-word timing ported from RSVP Nano: extra time for long, complex (syllables, numbers, ALL CAPS) and punctuated words, with no full-stop pause after abbreviations like "Mr." or "U.S."
+- 150–500 wpm in 5 wpm steps, with a large speed overlay on every change
+- Page view on pause: the paragraph around your current word, so you can see where you are, tap any word to move there, and page back and forth
+- Sentence rewind, pause at the end of the sentence, optional faded neighbouring words, time left in the book
+- Chapter detection ("Chapter 1", "Capítulo XII", "# Title", "Prólogo", ...) with a jump-to-chapter list
+- Streams books directly from `.txt` files on an SD card (no need to fit the whole book in RAM), with position saved automatically and instant resume/rewind via saved read checkpoints
+- Settings menu: color theme, device name, font style (bold / wide / outline), timing model, pause mode, context words
 - Self-calibrating battery indicator
 - Renders accented characters and Spanish punctuation (á, é, í, ó, ú, ñ, ¡, ¿, ...) even though the device's built-in bitmap font is ASCII-only
 
@@ -18,8 +21,9 @@ An RSVP (Rapid Serial Visual Presentation) speed-reader for the [Waveshare RP235
 yaga/
 ├── ereader/            Device application code
 │   ├── boot.py         Runs first — power latch + LCD pin setup
-│   ├── main.py         Entry point (imports and runs ereader.rsvp)
-│   ├── rsvp.py         The app: book menu, RSVP loop, gestures, settings, persistence
+│   ├── main.py         Entry point (imports and runs rsvp)
+│   ├── rsvp.py         The app: menus, RSVP loop, page view, gestures, settings, persistence
+│   ├── rsvp_engine.py  Hardware-free reading engine: text cleanup, tokenizer, timing, book stream, page layout
 │   └── rsvp_lcd.py     Landscape-rotation wrapper around the native LCD driver
 ├── MicroPython/        Native C modules compiled into the firmware (mirror of the build source)
 │   ├── waveshare_lcd/
@@ -28,7 +32,9 @@ yaga/
 │   ├── waveshare_battery/
 │   └── waveshare_qmi/
 ├── builds/              Prebuilt firmware image
-└── tools/                Firmware build helper scripts
+└── tools/                Firmware build helper scripts, plus off-device checks:
+                          test_engine.py (engine unit checks) and sim_rsvp.py
+                          (runs the whole app against stubbed hardware)
 ```
 
 ## Hardware
@@ -49,22 +55,17 @@ This repo ships a firmware build (`builds/Waveshare-RP2350-Touch-LCD-3.49-forere
 
 ### 2. Copy the app onto the device with Thonny
 
-`main.py` and `boot.py` go at the device's filesystem root; `rsvp.py` and `rsvp_lcd.py` go into an `ereader/` directory on the device (the app is imported as a package — `main.py` does `import ereader.rsvp`).
+All five files in `ereader/` (`boot.py`, `main.py`, `rsvp.py`, `rsvp_engine.py`, `rsvp_lcd.py`) go at the device's filesystem root — `main.py` does a plain `import rsvp`.
 
 1. Open Thonny, and set its interpreter to **MicroPython (Raspberry Pi Pico)** with the board's serial port selected (Thonny → Tools → Options → Interpreter).
 2. Open Thonny's **Files** panel (View → Files) — it shows your computer's files on top and the device's files on the bottom.
-3. On the device side, create a directory named `ereader`.
-4. Right-click `ereader/main.py` and `ereader/boot.py` in this repo and choose **Upload to /** to copy them to the device's root.
-5. Right-click `ereader/rsvp.py` and `ereader/rsvp_lcd.py` and choose **Upload to /ereader** to copy them into the device's `ereader` directory.
+3. Select the five files in this repo's `ereader/` folder, right-click and choose **Upload to /**.
 
 If you prefer the command line, [`mpremote`](https://docs.micropython.org/en/latest/reference/mpremote.html) works too:
 
 ```sh
-mpremote cp ereader/main.py :main.py
-mpremote cp ereader/boot.py :boot.py
-mpremote mkdir :ereader
-mpremote cp ereader/rsvp.py :ereader/rsvp.py
-mpremote cp ereader/rsvp_lcd.py :ereader/rsvp_lcd.py
+cd ereader
+mpremote cp boot.py main.py rsvp.py rsvp_engine.py rsvp_lcd.py :
 ```
 
 ### 3. Add some books
@@ -79,13 +80,27 @@ Power-cycle the board. `main.py` runs automatically and starts the reader.
 
 | Gesture | Action |
 |---|---|
-| Tap left third of the screen | Slow down |
-| Tap right third | Speed up |
-| Tap center | Pause / resume |
-| Swipe left / right | Rewind / skip ~10 words |
-| Long-press while paused | Return to the book menu |
+While reading:
 
-From the book menu, select **Settings** to change the color theme, device name, or font style.
+| Gesture | Action |
+|---|---|
+| Tap left third of the screen | Slow down (5 wpm) |
+| Tap right third | Speed up (5 wpm) |
+| Tap center | Pause at the end of the sentence (tap again to pause right away) |
+| Swipe left | Back to the start of the sentence, and pause |
+| Swipe right | Skip 10 words ahead |
+
+While paused (page view):
+
+| Gesture | Action |
+|---|---|
+| Tap a word | Move your reading position there |
+| Tap the highlighted word again, or the footer | Resume reading |
+| Swipe left / right | Previous / next page |
+| Swipe up or down | Chapter list (the first time, the book is scanned once and the result saved) |
+| Long-press | Return to the book menu |
+
+From the book menu, select **Settings** to change the color theme, device name, font style, timing model (Scaled / Fixed), pause mode (Sentence end / Instant) and context words (Off / On).
 
 ## Building the firmware
 

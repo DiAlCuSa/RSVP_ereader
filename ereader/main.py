@@ -1,2 +1,2 @@
-import ereader.rsvp as rsvp
+import rsvp as rsvp
 rsvp.run()
